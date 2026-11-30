@@ -47,7 +47,9 @@ def api_history():
 
 @app.route("/api/performance")
 def api_performance():
-    # Lecture directe dans strategy.trade_history (pas de copie de référence à l'import)
+    # Si vide au démarrage (psycopg2 pas encore dispo), on retente le chargement
+    if len(strategy.trade_history) == 0:
+        strategy._load_persist()
     th = strategy.trade_history
     ot = strategy._open_trades
     closed = [t for t in th if t.get("pnl_pct") is not None]
@@ -87,6 +89,13 @@ def health():
         "open_trades":  len(strategy._open_trades),
     })
 
+def _test_psycopg2():
+    try:
+        import psycopg2
+        return "ok"
+    except Exception as e:
+        return str(e)
+
 @app.route("/api/debug")
 def debug():
     """Diagnostic complet — à utiliser si les perfs ne s'affichent pas."""
@@ -103,7 +112,8 @@ def debug():
         "closed_trades": len(closed),
         "last_trade":    th[-1] if th else None,
         "bot_alive":     _bot_thread is not None and _bot_thread.is_alive(),
-        "psycopg2_ok":   hasattr(strategy, 'psycopg2') and strategy.psycopg2 is not None,
+        "psycopg2_ok":   strategy.psycopg2 is not None,
+        "psycopg2_err":  _test_psycopg2(),
     })
 
 if __name__ == "__main__":
