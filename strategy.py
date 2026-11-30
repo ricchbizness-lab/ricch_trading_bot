@@ -102,17 +102,26 @@ def _load_persist():
     global trade_history, _open_trades
     conn = _get_conn()
     if not conn:
-        print("⚠ Pas de DATABASE_URL — persistance désactivée")
+        print("⚠ Pas de DATABASE_URL ou psycopg2 absent — persistance désactivée")
         return
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute("SELECT data, is_open, pair FROM trades ORDER BY id ASC")
             rows = cur.fetchall()
-        trade_history = [dict(r["data"]) for r in rows]
-        _open_trades  = {r["pair"]: dict(r["data"]) for r in rows if r["is_open"]}
+        # IMPORTANT : on modifie la liste IN-PLACE au lieu de réassigner
+        # pour éviter tout bug de référence si d'autres modules pointent dessus
+        loaded = [dict(r["data"]) for r in rows]
+        trade_history.clear()
+        trade_history.extend(loaded)
+        _open_trades.clear()
+        for r in rows:
+            if r["is_open"]:
+                _open_trades[r["pair"]] = dict(r["data"])
         print(f"✅ Neon chargé : {len(trade_history)} trades, {len(_open_trades)} ouverts")
     except Exception as e:
+        import traceback
         print(f"⚠ Erreur chargement Neon : {e}")
+        traceback.print_exc()
     finally:
         conn.close()
 

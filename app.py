@@ -87,5 +87,24 @@ def health():
         "open_trades":  len(strategy._open_trades),
     })
 
+@app.route("/api/debug")
+def debug():
+    """Diagnostic complet — à utiliser si les perfs ne s'affichent pas."""
+    import os
+    th = strategy.trade_history
+    ot = strategy._open_trades
+    closed = [t for t in th if t.get("pnl_pct") is not None]
+    db_url = os.environ.get("DATABASE_URL", "")
+    return jsonify({
+        "db_url_set":    bool(db_url),
+        "db_url_prefix": db_url[:30] + "..." if db_url else "",
+        "trades_in_memory": len(th),
+        "open_trades":   len(ot),
+        "closed_trades": len(closed),
+        "last_trade":    th[-1] if th else None,
+        "bot_alive":     _bot_thread is not None and _bot_thread.is_alive(),
+        "psycopg2_ok":   hasattr(strategy, 'psycopg2') and strategy.psycopg2 is not None,
+    })
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=10000)
