@@ -11,9 +11,10 @@ import time
 import uuid
 from datetime import datetime, timezone, timedelta
 try:
-    import psycopg2
-    import psycopg2.extras
+    import psycopg
+    psycopg2 = psycopg  # alias pour le check psycopg2_ok dans app.py
 except ImportError:
+    psycopg = None
     psycopg2 = None
 
 TELEGRAM_TOKEN   = os.environ.get("TELEGRAM_TOKEN", "")
@@ -55,11 +56,11 @@ _open_trades  = {}   # pair → trade en cours pour suivi résolution
 # ── Persistance Neon (PostgreSQL) ─────────────────────────────────────────────
 
 def _get_conn():
-    """Ouvre une connexion Neon depuis DATABASE_URL."""
-    if not DATABASE_URL or not psycopg2:
+    """Ouvre une connexion Neon depuis DATABASE_URL (psycopg3)."""
+    if not DATABASE_URL or not psycopg:
         return None
     try:
-        return psycopg2.connect(DATABASE_URL, sslmode="require")
+        return psycopg.connect(DATABASE_URL)
     except Exception as e:
         print(f"⚠ Neon connexion échouée : {e}")
         return None
@@ -105,18 +106,18 @@ def _load_persist():
         print("⚠ Pas de DATABASE_URL ou psycopg2 absent — persistance désactivée")
         return
     try:
-        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
             cur.execute("SELECT data, is_open, pair FROM trades ORDER BY id ASC")
             rows = cur.fetchall()
         # IMPORTANT : on modifie la liste IN-PLACE au lieu de réassigner
-        # pour éviter tout bug de référence si d'autres modules pointent dessus
-        loaded = [dict(r["data"]) for r in rows]
+        loaded = [r["data"] if isinstance(r["data"], dict) else json.loads(r["data"]) for r in rows]
         trade_history.clear()
         trade_history.extend(loaded)
         _open_trades.clear()
         for r in rows:
             if r["is_open"]:
-                _open_trades[r["pair"]] = dict(r["data"])
+                data = r["data"] if isinstance(r["data"], dict) else json.loads(r["data"])
+                _open_trades[r["pair"]] = data
         print(f"✅ Neon chargé : {len(trade_history)} trades, {len(_open_trades)} ouverts")
     except Exception as e:
         import traceback
