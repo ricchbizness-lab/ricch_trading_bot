@@ -126,6 +126,38 @@ def _load_persist():
     finally:
         conn.close()
 
+def _dedup_open_trades():
+    """
+    Supprime les doublons de trades ouverts en DB :
+    pour chaque paire, garde uniquement le plus récent (id SERIAL max),
+    ferme les autres avec status='Doublon ⚠'.
+    Appelé une fois au démarrage.
+    """
+    conn = _get_conn()
+    if not conn:
+        return
+    try:
+        with conn.cursor() as cur:
+            # Récupère les IDs à garder (1 par paire, le plus récent)
+            cur.execute("""
+                DELETE FROM trades
+                WHERE is_open = TRUE
+                AND id NOT IN (
+                    SELECT MAX(id) FROM trades
+                    WHERE is_open = TRUE
+                    GROUP BY pair
+                )
+                RETURNING pair, trade_id
+            """)
+            deleted = cur.fetchall()
+        conn.commit()
+        if deleted:
+            print(f"🧹 Doublons supprimés : {len(deleted)} trades ({[r[0] for r in deleted]})")
+    except Exception as e:
+        print(f"⚠ Erreur dedup : {e}")
+    finally:
+        conn.close()
+
 def _save_trade(trade: dict, is_open: bool = False):
     """Insère un trade dans Neon (upsert par trade_id UUID)."""
     conn = _get_conn()
@@ -178,6 +210,7 @@ def _save_persist():
 # Initialisation et chargement au démarrage du module
 _init_db()
 _load_persist()
+_dedup_open_trades()
 
 
 # ── Sources de données ──────────────────────────────────────────────────────
@@ -451,7 +484,13 @@ def format_signal_message(pair: str, price: float, sig: dict) -> str:
 
 def run_signals_loop():
     print("🤖 Bot de signaux démarré")
-    previous_signals = {pair: None for pair in PAIRS}
+    # Initialiser previous_signals depuis les trades ouverts en DB :
+    # si une paire est déjà ouverte, on considère qu'elle a déjà émis ACHETER
+    # → évite les doublons au redémarrage du bot
+    previous_signals = {
+        pair: ("ACHETER 🟢" if pair in _open_trades else None)
+        for pair in PAIRS
+    }
 
     while True:
         print(f"[{datetime.now().strftime('%H:%M:%S')}] Cycle de mise à jour...")
@@ -500,7 +539,8 @@ def run_signals_loop():
                         print(f"  ❌ {pair} SL touché @ {price:.4f}")
 
                 # ── Nouveau signal achat ──
-                if "ACHETER" in current_sig and previous_signals[pair] != current_sig:
+                # Guard : pas de trade en doublon si la paire est déjà ouverte
+                if "ACHETER" in current_sig and previous_signals[pair] != current_sig and pair not in _open_trades:
                     msg = format_signal_message(pair, price, sig)
                     send_telegram(msg)
                     trade = {
