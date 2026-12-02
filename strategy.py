@@ -158,6 +158,20 @@ def _dedup_open_trades():
     finally:
         conn.close()
 
+def _db_has_open_trade(pair: str) -> bool:
+    """Vérifie en DB si un trade ouvert existe pour cette paire."""
+    conn = _get_conn()
+    if not conn:
+        return False
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM trades WHERE is_open = TRUE AND pair = %s LIMIT 1", (pair,))
+            return cur.fetchone() is not None
+    except Exception:
+        return False
+    finally:
+        conn.close()
+
 def _save_trade(trade: dict, is_open: bool = False):
     """Insère un trade dans Neon (upsert par trade_id UUID)."""
     conn = _get_conn()
@@ -211,6 +225,7 @@ def _save_persist():
 _init_db()
 _load_persist()
 _dedup_open_trades()
+_load_persist()  # rechargement post-dedup pour sync mémoire ↔ DB
 
 
 # ── Sources de données ──────────────────────────────────────────────────────
@@ -539,8 +554,9 @@ def run_signals_loop():
                         print(f"  ❌ {pair} SL touché @ {price:.4f}")
 
                 # ── Nouveau signal achat ──
-                # Guard : pas de trade en doublon si la paire est déjà ouverte
-                if "ACHETER" in current_sig and previous_signals[pair] != current_sig and pair not in _open_trades:
+                # Guard triple : mémoire + DB pour éviter tout doublon
+                if "ACHETER" in current_sig and previous_signals[pair] != current_sig \
+                        and pair not in _open_trades and not _db_has_open_trade(pair):
                     msg = format_signal_message(pair, price, sig)
                     send_telegram(msg)
                     trade = {
